@@ -1,3 +1,6 @@
+import random
+
+import numpy as np
 import pandas as pd
 
 RANDOM_SEED = 42
@@ -6,6 +9,9 @@ RANDOM_SEED = 42
 def clean_credit_data(input_path="credit-dirty.csv",
                       output_path="credit-clean.csv",
                       quarantine_path="credit-quarantine.csv"):
+    random.seed(RANDOM_SEED)
+    np.random.seed(RANDOM_SEED)
+
     df = pd.read_csv(input_path, keep_default_na=False)
     quarantine_source = df.copy()
     before_rows = len(df)
