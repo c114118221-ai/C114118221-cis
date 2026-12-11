@@ -16,7 +16,11 @@ from sklearn.preprocessing import StandardScaler
 
 RANDOM_SEED = 42
 HERE = Path(__file__).resolve().parent
-SRC = HERE.parent / "W12" / "credit-clean.csv"
+SRC_CANDIDATES = (
+    HERE.parent / "W12" / "credit-clean.csv",
+    HERE.parent / "week12" / "credit-clean.csv",
+)
+SRC = next((path for path in SRC_CANDIDATES if path.is_file()), SRC_CANDIDATES[0])
 
 PROHIBITED_FEATURES = {
     "AGE": "excluded for compliance",
@@ -35,6 +39,8 @@ LEAKAGE_FEATURES = {
 }
 
 BASELINE_FEATURES = ("PAY_0", "BILL_AMT1", "signup_at")
+TARGET_FEATURES = {"default"}
+IDENTIFIERS = {"ID"}
 
 
 def section(title):
@@ -68,6 +74,8 @@ def audit(features: list[str]) -> int:
         - set(PROHIBITED_FEATURES)
         - set(LEAKAGE_FEATURES)
         - set(BASELINE_FEATURES)
+        - TARGET_FEATURES
+        - IDENTIFIERS
     )
     for feature in unknown:
         print(

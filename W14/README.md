@@ -10,15 +10,15 @@
 
 ## 重跑
 ```bash
-cd W14
+cd C:\Users\user\Desktop\w14
 python feature_check.py
 ```
 欄位稽核模式：
 ```bash
 python feature_check.py PAY_0 BILL_AMT1 AGE
-python feature_check.py --csv ../W12/credit-clean.csv
+python feature_check.py --csv ../week12/credit-clean.csv
 ```
-- 輸入是 `../W12/credit-clean.csv`（190 列）。
+- 腳本會優先尋找 `../W12/credit-clean.csv`；若不存在，則使用 `../week12/credit-clean.csv`（190 列）。
 - random seed：42（固定值，`RANDOM_SEED = 42`）。
 - 需要 pandas、numpy、scipy、scikit-learn；不連網。
 - 訓練模擬的 AUC 來自課程網站的工具，這支程式重現不了；兩邊的數字在文件裡分開記錄。
