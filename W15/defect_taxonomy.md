@@ -1,15 +1,11 @@
 ## 缺陷分類 － 對應評分：defect_taxonomy
-（把找到的問題歸成類別，不是只逐條列出；每一類都要說明為什麼該退件。）
 
 | 你發現的問題 | 屬於哪一類 | 出現在哪裡（檔案／行為） | 為什麼這一類問題該讓專案被退件 |
 |---|---|---|---|
-| 未來資訊洩漏：把 LEAK_FUTURE_DEFAULT 放入特徵 | 資料洩漏／目标洩漏 | `credit_pipeline_v2.py` 的 feature_cols | 欄位名稱明確暗示未來違約資訊，但預測當下不應取得，會造成驗證結果失真，也會讓上線後效能崩落 | 退件 |
-| 全資料預處理洩漏：訓練前先對全部資料 fit scaler | 預處理洩漏／驗證設計 | `credit_pipeline_v2.py` 的 StandardScaler.fit_transform | scaler 在切分訓練集與測試集前讀到全資料統計，測試集資訊會間接進入訓練流程 | 退件 |
-| 無法重現：資料路徑與亂數種子都綁定環境或未固定 | 重現性／環境相依 | `DATA_PATH` 與 train_test_split | 絕對 Windows 路徑在其他機器不存在；未設定 random_state 使切分結果無法重現 | 退件 |
-| 缺值語意被破壞：無法辨識的 BILL_AMT1 被填成 0 | 資料清理／資料品質 | `credit_pipeline_v2.py` 的 pd.to_numeric 與 fillna(0) | 將「無法辨識／缺失」無依據解讀為零欠款，會改變原始資料語意，讓特徵失真 | 退件 |
-| 沒有評估不平衡資料的適當指標，卻據此說可以上線 | 模型驗證／不當結論 | accuracy_score 與「準確率很高，模型可以上線了」 | 單看 accuracy 無法同時反映漏抓違約與誤報成本；信用違約場景應報告 recall、precision、F1、混淆矩陣等 | 退件 |
-| 驗證切分未分層且未檢查標籤缺失 | 驗證設計／資料完整性 | train_test_split 與 y = df[target_col] | 未 stratify 且未檢查 default 缺失，可能造成訓練或測試集類別分布失真，降低評估可信度 | 退件 |
-| 客戶 ID 缺失與重複樣本處理過於粗略 | 資料完整性／重複資料 | `df["ID"] != ""` 與 drop_duplicates | 空字串檢查無法涵蓋 NaN 或其他無效值；未在欄位層級確認重複資料是否為真實重複，可能刪除有效觀測或保留無效列 | 退件 |
-
-（逐一寫下你自己在缺陷範本裡實際找到的問題，不是背一份通用檢查清單；
-找到幾項就寫幾列。）
+| 未來違約資訊被放入特徵 | 資料洩漏／目標洩漏 | `credit_pipeline_v2.py` 的 `feature_cols = ["PAY_0", "BILL_AMT1", "LEAK_FUTURE_DEFAULT"]` | `LEAK_FUTURE_DEFAULT` 明確表示未來違約資訊；預測時應無法取得，使用後會造成驗證表現失真並使上線後模型失去可信度 |
+| 標準化在切分訓練集與測試集之前對全資料執行 | 預處理洩漏／驗證設計 | `credit_pipeline_v2.py` 的 `scaler.fit_transform(X)`，位於 `train_test_split` 之前 | 測試集的分布統計已被標準化流程間接使用，測試集不再是完全未見資料，會高估模型效能 |
+| 資料路徑綁定單一作者電腦 | 環境相依／重現性 | `DATA_PATH = "C:/Users/pm/Desktop/credit-dirty_v2.csv"` | 固定本機絕對路徑會使專案在其他機器上找不到資料，無法重跑、核對或部署 |
+| 訓練／測試切分未固定亂數種子 | 重現性／驗證設計 | `train_test_split(X_scaled, y, test_size=0.2)`，未設定 `random_state` | 每次執行可能得到不同切分與準確率，無法重現相同驗證結果；應固定種子並在必要時使用分層切分 |
+| 無法辨識的帳單金額直接填成 0 | 資料品質／缺值處理 | `BILL_AMT1 = pd.to_numeric(..., errors="coerce").fillna(0)` | 缺失或無法辨識的值被無依據解讀為「零欠款」，可能扭曲資料語意與特徵分布；應先確認業務定義，再記錄缺失並選擇合理填補或刪除策略 |
+| 只用單一準確率評估並直接宣告可上線 | 模型驗證／不當結論 | `accuracy_score(y_test, y_pred)` 與註解「準確率很高，模型可以上線了」 | 單一 Accuracy 無法完整反映漏抓違約與誤報成本；信用違約應同時報告 Recall、Precision、F1、混淆矩陣及類別分布 |
+| 未檢查目標欄位缺失、型別與切分分層 | 資料完整性／驗證設計 | `y = df[target_col]` 與 `train_test_split(...)` | 未驗證 `default` 缺失或未知標籤，也未分層切分，可能造成訓練／測試集類別分布失真，降低驗證可信度 |
