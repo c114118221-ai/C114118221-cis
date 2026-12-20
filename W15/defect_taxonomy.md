@@ -2,10 +2,10 @@
 
 | 你發現的問題 | 屬於哪一類 | 出現在哪裡（檔案／行為） | 為什麼這一類問題該讓專案被退件 |
 |---|---|---|---|
-| 未來違約資訊被放入特徵 | 資料洩漏／目標洩漏 | `credit_pipeline_v2.py` 的 `feature_cols = ["PAY_0", "BILL_AMT1", "LEAK_FUTURE_DEFAULT"]` | `LEAK_FUTURE_DEFAULT` 明確表示未來違約資訊；預測時應無法取得，使用後會造成驗證表現失真並使上線後模型失去可信度 |
-| 標準化在切分訓練集與測試集之前對全資料執行 | 預處理洩漏／驗證設計 | `credit_pipeline_v2.py` 的 `scaler.fit_transform(X)`，位於 `train_test_split` 之前 | 測試集的分布統計已被標準化流程間接使用，測試集不再是完全未見資料，會高估模型效能 |
-| 資料路徑綁定單一作者電腦 | 環境相依／重現性 | `DATA_PATH = "C:/Users/pm/Desktop/credit-dirty_v2.csv"` | 固定本機絕對路徑會使專案在其他機器上找不到資料，無法重跑、核對或部署 |
-| 訓練／測試切分未固定亂數種子 | 重現性／驗證設計 | `train_test_split(X_scaled, y, test_size=0.2)`，未設定 `random_state` | 每次執行可能得到不同切分與準確率，無法重現相同驗證結果；應固定種子並在必要時使用分層切分 |
-| 無法辨識的帳單金額直接填成 0 | 資料品質／缺值處理 | `BILL_AMT1 = pd.to_numeric(..., errors="coerce").fillna(0)` | 缺失或無法辨識的值被無依據解讀為「零欠款」，可能扭曲資料語意與特徵分布；應先確認業務定義，再記錄缺失並選擇合理填補或刪除策略 |
-| 只用單一準確率評估並直接宣告可上線 | 模型驗證／不當結論 | `accuracy_score(y_test, y_pred)` 與註解「準確率很高，模型可以上線了」 | 單一 Accuracy 無法完整反映漏抓違約與誤報成本；信用違約應同時報告 Recall、Precision、F1、混淆矩陣及類別分布 |
-| 未檢查目標欄位缺失、型別與切分分層 | 資料完整性／驗證設計 | `y = df[target_col]` 與 `train_test_split(...)` | 未驗證 `default` 缺失或未知標籤，也未分層切分，可能造成訓練／測試集類別分布失真，降低驗證可信度 |
+| 使用 `LEAK_FUTURE_DEFAULT` 作特徵 | 資料洩漏／未來資訊 | `credit_pipeline_v2.py`：訓練特徵列表與註解 | 欄位名稱及註解顯示這是「這期資料集本來就有」的未來違約欄位；模型會在訓練或測試時看到本應無法於預測時取得的答案，導致準確率高但不能代表部署時表現。 |
+| 在切分訓練／測試集前先用全資料擬合標準化器 | 預處理洩漏／資料切分順序錯誤 | `credit_pipeline_v2.py`：`X_scaled = scaler.fit_transform(X)`；後續才執行 `train_test_split` | 測試集的分布已參與平均數與標準差的估計，造成測試集不是完全未見資料，準確度因此失去隔離資料評估的意義。 |
+| 硬編碼原作者機器的絕對路徑，無法依環境重現 | 可重現性／環境依賴 | `credit_pipeline_v2.py`：`DATA_PATH = "C:/Users/pm/Desktop/credit-dirty_v2.csv"` | 在其他機器上會因路徑不存在而無法讀檔；專案的資料來源、環境與執行結果無法重現。 |
+| 缺失值或無法辨識的帳單金額被直接填成 0 | 缺失值處理不當／語意改寫 | `credit_pipeline_v2.py`：`pd.to_numeric(..., errors="coerce").fillna(0)` | 缺失、非法文字與真實 0 元被合併成相同特徵，沒有資料依據或替代方案，可能改變模型分布及解讀。 |
+| 訓練／測試切分沒有固定種子或分層 | 結果不可重現／抽樣偏差 | `credit_pipeline_v2.py`：`train_test_split(X_scaled, y, test_size=0.2)`；未傳入 `random_state` 或 `stratify` | 每次執行可能產生不同分割且在類別比例不平衡時代表性不足，無法重現同一準確率，也難以確定分數穩定性。 |
+| 隨機森林模型沒有固定種子；無交叉驗證或未量測不確定性 | 模型隨機性／評估證據不足 | `credit_pipeline_v2.py`：`RandomForestClassifier(n_estimators=200, max_depth=8)`；只有單次 accuracy | 模型內部抽樣與外部切分都可能造成分數變動，但程式只報告一次準確率，不能用單一指標支持「可以上線」的結論。 |
+| 將比例或重複資料清理後直接宣稱可上線 | 結論證據不足／部署風險 | `credit_pipeline_v2.py`：重複資料移除、`ID` 判斷與最後註解「模型可以上線」 | 缺少交叉驗證、時間切分、校準、混淆矩陣、每類召回率及公平／穩定性檢查；準確率受洩漏與抽樣影響，不能單獨支持商業部署。 |
