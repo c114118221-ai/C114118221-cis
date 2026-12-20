@@ -1,111 +1,141 @@
-"""靜態重現 credit_pipeline_v2.py 中的主要缺陷。
+"""W15 缺陷驗證腳本：把 credit_pipeline_v2.py 裡我認定的每個缺陷，用課程資料實際跑一次留下證據。
 
-用法：
-    python defect_check.py [要審查的 Python 檔案]
+用法（在 repo 根目錄或 W15 目錄都可以）：
+    python W15/defect_check.py [credit-dirty.csv 的路徑]
 
-腳本不連網、不執行待審程式、不修改原始檔案。
+- 預設輸入：../W12/credit-dirty.csv（課程原始資料，219 列）。
+- 不修改 credit_pipeline_v2.py，只在這支程式裡照它的步驟重做，並把它寫死在作者
+  電腦上的資料路徑改成參數（這本身就是缺陷 D1）。
+- 需要 pandas、numpy、scikit-learn；不連網。
+- random seed 固定為 42（RANDOM_SEED）；每個有隨機性的步驟都明確傳入 seed，
+  同一份資料重跑，輸出完全相同。
 """
-
+import random
 import sys
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, roc_auc_score
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
 
-DEFAULT_FILE = Path(__file__).resolve().parent / "credit_pipeline_v2.py"
-target = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else DEFAULT_FILE
-
-if not target.is_file():
-    print(f"找不到待審程式：{target}")
-    raise SystemExit(2)
-
-text = target.read_text(encoding="utf-8")
-lines = text.splitlines()
-
-
-def find_lines(fragment):
-    return [index for index, line in enumerate(lines, start=1) if fragment in line]
+RANDOM_SEED = 42  # 固定 seed：切分與隨機森林都用它，重跑結果相同
+random.seed(RANDOM_SEED)
+np.random.seed(RANDOM_SEED)
+HERE = Path(__file__).resolve().parent
+DATA = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "W12" / "credit-dirty.csv"
 
 
-def report(number, title, found, evidence, fix):
-    verdict = "DEFECT" if found else "PASS"
-    print(f"{number} {title}: {verdict}")
-    print(f"  evidence: {evidence}")
-    print(f"  fix: {fix}")
+def header(title):
+    print("\n" + "=" * 70 + f"\n{title}\n" + "=" * 70)
 
 
-absolute_path = [line for line in lines if 'DATA_PATH = "' in line and "C:/Users/" in line]
-report(
-    "D1",
-    "硬編碼絕對路徑",
-    bool(absolute_path),
-    f"line {find_lines('DATA_PATH = ')[0]}" if find_lines("DATA_PATH = ") else "no evidence",
-    "使用相對路徑、參數或環境變數。",
-)
+def v2_clean(raw):
+    """照 credit_pipeline_v2.py 第 24–28 行的順序做。"""
+    df = raw.copy()
+    df["BILL_AMT1"] = pd.to_numeric(df["BILL_AMT1"], errors="coerce").fillna(0)
+    df = df.drop_duplicates()
+    df = df[df["ID"] != ""]
+    return df
 
-bill_fill = [line for line in lines if "pd.to_numeric" in line and "fillna(0)" in line and "BILL_AMT1" in line]
-report(
-    "D2",
-    "BILL_AMT1 缺失語意改寫",
-    bool(bill_fill),
-    f"line {find_lines('BILL_AMT1')[0]}" if find_lines("BILL_AMT1") else "no evidence",
-    "保留缺值旗標，依資料字典建立轉換規則。",
-)
 
-feature_fill = [line for line in lines if "apply(pd.to_numeric" in line and "fillna(0)" in line]
-report(
-    "D3",
-    "文字類別強制轉數值",
-    bool(feature_fill),
-    f"line {find_lines('apply(pd.to_numeric')[0]}" if find_lines("apply(pd.to_numeric") else "no evidence",
-    "建立明確類別對應表；未知值不要默默變成 0。",
-)
+def v2_features(df, cols):
+    """照第 36 行：轉數字失敗一律補 0。"""
+    return df[cols].apply(pd.to_numeric, errors="coerce").fillna(0)
 
-id_filter = [line for line in lines if 'df["ID"] != ""' in line]
-report(
-    "D4",
-    "ID 空白過濾與清理追溯",
-    bool(id_filter),
-    f"line {find_lines('df[\"ID\"] != \"\"')[0]}" if find_lines('df["ID"] != ""') else "no evidence",
-    "用 notna/isna 排除空白 ID，並輸出排除筆數與原因。",
-)
 
-leak = [line for line in lines if "LEAK_FUTURE_DEFAULT" in line]
-report(
-    "D5",
-    "目標洩漏特徵",
-    bool(leak),
-    f"line {find_lines('LEAK_FUTURE_DEFAULT')[0]}" if find_lines("LEAK_FUTURE_DEFAULT") else "no evidence",
-    "移除事後或未來欄位。",
-)
+def v2_run(df, cols, seed):
+    """照第 40–51 行：先對全部資料 fit scaler，再切分。
 
-scaler_index = find_lines("X_scaled = scaler.fit_transform(X)")
-split_index = find_lines("X_train, X_test")
-preprocess_before_split = bool(scaler_index and split_index and scaler_index[0] < split_index[0])
-report(
-    "D6",
-    "標準化洩漏",
-    preprocess_before_split,
-    "fit_transform 在 train_test_split 之前" if preprocess_before_split else "no evidence",
-    "先切分，再只用訓練集 fit 前處理。",
-)
+    v2 原本沒有 random_state，等於每次執行抽到一個不同的 seed；
+    這裡改成明確傳入 seed，用不同 seed 模擬「每次執行結果都不一樣」，本身仍可重現。
+    """
+    X = StandardScaler().fit_transform(v2_features(df, cols))
+    y = df["default"]
+    Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, random_state=seed)
+    m = RandomForestClassifier(n_estimators=200, max_depth=8, random_state=seed).fit(Xtr, ytr)
+    return accuracy_score(yte, m.predict(Xte)), yte
 
-split_lines = [i for i, line in enumerate(lines, start=1) if "train_test_split(" in line]
-split_block = text[text.find("train_test_split("): text.find(")", text.find("train_test_split(")) + 1] if split_lines else ""
-missing_split_seed = split_lines and "random_state" not in split_block
-missing_stratify = split_lines and "stratify" not in split_block
-report(
-    "D7",
-    "切分種子或分層缺失",
-    bool(missing_split_seed or missing_stratify),
-    f"random_state={'PASS' if not missing_split_seed else 'MISSING'}; stratify={'PASS' if not missing_stratify else 'MISSING'}",
-    "固定 random_state；二元或類別目標使用 stratify。",
-)
 
-model_block = text[text.find("RandomForestClassifier("): text.find(")", text.find("RandomForestClassifier(")) + 1] if "RandomForestClassifier(" in text else ""
-missing_model_seed = bool(model_block) and "random_state" not in model_block
-report(
-    "D8",
-    "模型種子或評估不確定性不足",
-    missing_model_seed or ("accuracy_score" in text and "cross_val" not in text),
-    "RandomForest seed 或單次 accuracy 證據",
-    "固定模型 seed；使用交叉驗證或重複切分並報告多項指標。",
-)
+raw = pd.read_csv(DATA)
+print(f"輸入：{DATA.name}，{len(raw)} 列")
+
+header("D1 寫死作者本機路徑（第 18 行）")
+print("v2 的 DATA_PATH 是作者 Windows 桌面上的絕對路徑（見 defect_taxonomy.md）；")
+print("換一台電腦就沒有這個檔案，read_csv 直接 FileNotFoundError。")
+print(f"這支腳本改成參數，預設用 repo 內的相對位置：{DATA.relative_to(HERE.parent) if DATA.is_relative_to(HERE.parent) else DATA}")
+
+header("D2 ID 空白過濾無效（第 28 行 df['ID'] != ''）")
+print(f"原始 ID 空白列數：{raw['ID'].isna().sum()}（pandas 讀成 NaN，不是空字串）")
+clean = v2_clean(raw)
+print(f"v2 清理後列數：{len(clean)}；其中 ID 仍是空白的列：{clean['ID'].isna().sum()}")
+print(f"去除重複列數：{len(raw) - len(raw.drop_duplicates())}")
+print("W12 課程基準（排除 ID 空白與重複）應為 190 列 → v2 多留了 ID 空白、無法對帳的列")
+print("另外第 29 行只印「資料清理完成」，沒有印出排除幾列、為什麼 → 無法對帳")
+
+header("D3 BILL_AMT1 的 n/a（同步失敗）也被補 0 當作「沒欠款」（第 24 行）")
+bill_str = pd.read_csv(DATA, dtype=str, keep_default_na=False)["BILL_AMT1"].str.strip()
+blank, na_txt = bill_str.eq(""), bill_str.str.lower().eq("n/a")
+print(f"BILL_AMT1 空白：{blank.sum()} 列；'n/a'：{na_txt.sum()} 列（共 {len(raw)} 列）")
+print("W12 的規則：空白＝新戶未出帳 → 補 0 合理；n/a＝系統同步失敗 → 是未知，應保留缺值")
+print("v2 用 errors='coerce' + fillna(0)，兩種一起變成 0，n/a 的未知被當成『確定沒欠款』")
+print("違約率：n/a 列 {:.1%}、空白列 {:.1%}、有金額列 {:.1%}".format(
+    raw.loc[na_txt, "default"].mean(), raw.loc[blank, "default"].mean(),
+    raw.loc[~(blank | na_txt), "default"].mean()))
+print("→ 合併後模型分不出『新戶』和『資料壞掉』，也沒有留缺值旗標或任何紀錄")
+
+header("D4 PAY_0 的 'late' 被強制轉成 0（=當期正常繳款）（第 36 行）")
+late = raw["PAY_0"].astype("string").str.strip().str.lower().eq("late")
+print(f"PAY_0 = 'late' 的列：{late.sum()}；違約率 {raw.loc[late, 'default'].mean():.1%}")
+print(f"PAY_0 = '0'    的列：{raw['PAY_0'].astype('string').eq('0').sum()}；違約率 "
+      f"{raw.loc[raw['PAY_0'].astype('string').eq('0'), 'default'].mean():.1%}")
+x = v2_features(raw, ["PAY_0"])
+print(f"v2 轉換後 'late' 列的 PAY_0 值：{sorted(x.loc[late, 'PAY_0'].unique())}")
+print("→ 有逾期的客戶被標成『沒逾期』，最重要的風險訊號被反轉，而且不會報錯")
+
+header("D5 目標洩漏：LEAK_FUTURE_DEFAULT 放進特徵（第 33 行）")
+same = (raw["LEAK_FUTURE_DEFAULT"] == raw["default"]).mean()
+print(f"LEAK_FUTURE_DEFAULT 與 default 一致比例：{same:.1%}（事後回填的結果欄位）")
+X = v2_features(clean, ["PAY_0", "BILL_AMT1", "LEAK_FUTURE_DEFAULT"])
+y = clean["default"]
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, random_state=RANDOM_SEED, stratify=y)
+for cols in (["PAY_0", "BILL_AMT1", "LEAK_FUTURE_DEFAULT"], ["PAY_0", "BILL_AMT1"]):
+    m = RandomForestClassifier(n_estimators=200, max_depth=8, random_state=RANDOM_SEED)
+    m.fit(Xtr[cols], ytr)
+    proba = m.predict_proba(Xte[cols])[:, 1]
+    print(f"特徵 {cols}: 準確率 {accuracy_score(yte, m.predict(Xte[cols])):.2%}，AUC {roc_auc_score(yte, proba):.3f}")
+print("→ 有洩漏欄位時分數接近完美，拿掉後掉回來；申請當下根本拿不到這個欄位")
+
+header("D6 沒有固定 random seed（第 43–47 行）")
+accs = [v2_run(clean, ["PAY_0", "BILL_AMT1"], seed=s)[0] for s in range(10)]
+print("不帶洩漏欄位、照 v2 的步驟用 10 個不同 seed（模擬沒固定 seed 時每次執行）：")
+print("準確率：", " ".join(f"{a:.1%}" for a in accs))
+print(f"範圍 {min(accs):.1%} – {max(accs):.1%} → 沒固定 seed 時，報告的數字取決於剛好抽到哪一次")
+fixed = {v2_run(clean, ["PAY_0", "BILL_AMT1"], seed=RANDOM_SEED)[0] for _ in range(3)}
+print(f"固定 RANDOM_SEED = 42 重跑 3 次：{sorted(fixed)}（只有一個值）")
+
+header("D7 先在全部資料上 fit StandardScaler 再切分（第 40–44 行）")
+X2 = v2_features(clean, ["PAY_0", "BILL_AMT1"])
+s_all = StandardScaler().fit(X2)
+Xtr2, Xte2 = train_test_split(X2, test_size=0.2, random_state=RANDOM_SEED)
+s_tr = StandardScaler().fit(Xtr2)
+print("BILL_AMT1 的平均數：全部資料 {:.1f} vs 只用訓練集 {:.1f}".format(s_all.mean_[1], s_tr.mean_[1]))
+print("→ 測試集的資訊混進了前處理（前處理洩漏）；樹模型其實也不需要標準化")
+
+header("D8 用準確率評估不平衡資料、沒有基準模型、沒分層（第 44、51 行）")
+rate = clean["default"].mean()
+print(f"違約率 {rate:.1%}；全部猜『不違約』的基準準確率就有 {1 - rate:.1%}")
+tests = [v2_run(clean, ["PAY_0", "BILL_AMT1"], seed=s)[1] for s in range(10)]
+print("不分層切分時，各次測試集的違約率：", " ".join(f"{t.mean():.0%}" for t in tests))
+print(f"測試集只有 {len(tests[0])} 列 → 單一準確率的不確定性很大，專案 DoD 看的是 AUC")
+
+header("D9 結論沒有證據支持（第 54 行「準確率很高，模型可以上線了」）")
+print("在 D5 洩漏、D4 標籤反轉、D8 沒基準的情況下，高準確率不能代表可上線；")
+print("專案目前合規特徵的驗證 AUC 只有 0.541（W14），沒有任何上線門檻或審核紀錄")
+
+header("D10 套件沒固定版本（第 10 行）")
+import sklearn
+print(f"這台機器：pandas {pd.__version__}、scikit-learn {sklearn.__version__}；v2 只寫 pip install pandas scikit-learn")
+print("→ 換版本後預設值（例如缺值字串的判讀）可能不同，結果無法對照")
